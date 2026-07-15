@@ -16,17 +16,17 @@ namespace sdk
         void * camera_handle_ = nullptr;//相机实例
         size_t error_num = 0;
         size_t nDeviceNum = 0;//当前设备数量
+        bool handle_created_ = false;
+        bool device_open_ = false;
+        bool grabbing_ = false;
 
-        MV_IMAGE_BASIC_INFO img_info_;
-        MV_FRAME_OUT raw;
-        MV_CC_PIXEL_CONVERT_PARAM cvt_param;
-        MV_CC_PIXEL_CONVERT_PARAM convert_param_;
-        MV_CC_DEVICE_INFO_LIST device_list;
+        MV_IMAGE_BASIC_INFO img_info_{};
+        MV_FRAME_OUT raw{};
+        MV_CC_DEVICE_INFO_LIST device_list{};
 
     public:
         static bool CameraSDKInit() {
-            int nRetinit = MV_OK;
-            MV_CC_Initialize();  //初始化sdk
+            const int nRetinit = MV_CC_Initialize();  //初始化sdk
             if(nRetinit != MV_OK) {
                 std::cout<<"hik init failed"<<std::endl;
                 return false;
@@ -54,17 +54,16 @@ namespace sdk
                             int expoosureTime = 2000, 
                             double gainFactor = 1.0, 
                             double dGammaParam = 1.0);
-        ~HikCamera(){
-            capture_stop();
-            nRet = MV_CC_CloseDevice(camera_handle_);
-             MV_CC_Finalize();
-        }
+        ~HikCamera() override;
 
 
         bool capture_stop();
 
 
-        bool capture_start(double exposure_us_,double gain, double gamma);
+        bool capture_start(bool auto_white_balance, double exposure_us_, double gain, double gamma);
+
+        bool getFrameResult(
+            CameraFrame& frame, bool flip = false, bool mirror = false) override;
 
 
         /// @brief 

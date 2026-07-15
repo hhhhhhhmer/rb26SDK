@@ -20,17 +20,15 @@ namespace sdk {
         GX_DEV_HANDLE hDevice = nullptr;
         GX_FRAME_DATA frameData{};
         void *pRaw8Buffer = nullptr;
-        void *pMirrorBuffer = nullptr;
-        void *pRGBframeData = nullptr;
-        void *pGammaLut = nullptr;
         int64_t PixelFormat = GX_PIXEL_FORMAT_BAYER_GR8;
         int64_t ColorFilter = GX_COLOR_FILTER_NONE;
+        bool device_open_ = false;
+        bool acquiring_ = false;
 
     public:
 
         static bool CameraSDKInit(){
-            
-            if(GXInitLib()!= DX_OK) return false;
+            if(GXInitLib() != GX_STATUS_SUCCESS) return false;
 
             return true;
         }
@@ -50,7 +48,10 @@ namespace sdk {
                               double gainFactor = 1.0, 
                               double dGammaParam = 1.0) ;
 
-        ~DahengCamera() ;
+        ~DahengCamera() override;
+
+        bool getFrameResult(
+            CameraFrame& frame, bool flip = false, bool mirror = false) override;
 
         /// @brief 
         /// @param flip 是否进行垂直翻转。
@@ -68,7 +69,7 @@ namespace sdk {
         /// @param nPixelColorFilter Bayer阵列的色彩滤波器类型（如RG, GB等），用于正确解马赛克。
         /// @param flip 是否进行垂直翻转。
         /// @param mirror 是否进行水平镜像。
-        void ProcessData(void *pImageBuf, void *pImageRaw8Buf, void *pImageRGBBuf, int nImageWidth, int nImageHeight,
+        bool ProcessData(void *pImageBuf, void *pImageRaw8Buf, void *pImageRGBBuf, int nImageWidth, int nImageHeight,
                          int nPixelFormat, int nPixelColorFilter, bool flip = false, bool mirror = false) ;
     };
 }

@@ -13,14 +13,12 @@ namespace sdk{
     public:
         static_assert(
             std::is_same<CamreaType, HikCamera>::value || 
-            std::is_same<CamreaType, DahengCamera>::value || 
-            "Template parameter CamreaType must be HikCamera, or DahengCamera"
+            std::is_same<CamreaType, DahengCamera>::value,
+            "Template parameter CamreaType must be HikCamera or DahengCamera"
         );
         cv::Mat frame;
         
-        ~CameraExmple(){
-            CamreaType::~CamreaType();
-        }
+        ~CameraExmple() = default;
 
 
         void putResolution(){
@@ -53,4 +51,3 @@ namespace sdk{
 
 
 }
-

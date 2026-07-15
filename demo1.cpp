@@ -29,11 +29,7 @@ int main(int argc, char const *argv[])
 
     
 
-    cap1.~CameraExmple();
-
-
-     std::cout<<"Camrea open failed"<<endl;
+    std::cout<<"Camrea open failed"<<endl;
     return 0;
 }
-
 

@@ -1,21 +1,45 @@
 #include "../../include/hik/hik.hpp"
 
+#include <cstring>
+#include <vector>
+
+namespace {
+void CopyTransformedBgr(
+    const uint8_t* source, uint32_t width, uint32_t height,
+    bool flip, bool mirror, std::vector<uint8_t>& destination) {
+    const size_t row_size = static_cast<size_t>(width) * 3;
+    destination.resize(row_size * height);
+    if (!flip && !mirror) {
+        std::memcpy(destination.data(), source, destination.size());
+        return;
+    }
+
+    for (uint32_t y = 0; y < height; ++y) {
+        const uint32_t source_y = flip ? height - 1 - y : y;
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t source_x = mirror ? width - 1 - x : x;
+            std::memcpy(
+                destination.data() + (static_cast<size_t>(y) * width + x) * 3,
+                source + (static_cast<size_t>(source_y) * width + source_x) * 3,
+                3);
+        }
+    }
+}
+}  // namespace
+
 namespace sdk{
+    HikCamera::~HikCamera() {
+        capture_stop();
+        MV_CC_Finalize();
+    }
+
     bool HikCamera::ChoiceCamrea(MV_CC_DEVICE_INFO** pDeviceInfo, unsigned char* sn, size_t& cameraIndex){
         for(size_t i = 0; i < nDeviceNum; i++){
             std::cout<<"pDeviceInfo "<<i<<": "<<pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber<<std::endl;
-            // if(*pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber == *sn) {
-            //     nDeviceNum = i;
-            //     return true;
-            // }
-            bool wl = true;
-            for(int j  = 0; sn[j]!='\0';j++){
-                if(sn[j] != pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber[j]) {
-                    wl = false;
-                    break;
-                }
-            }
-            if(wl) {
+            if (std::strcmp(
+                    reinterpret_cast<const char*>(sn),
+                    reinterpret_cast<const char*>(
+                        pDeviceInfo[i]->SpecialInfo.stUsb3VInfo.chSerialNumber)) == 0) {
                 cameraIndex = i;
                 return true;
             }
@@ -53,20 +77,15 @@ namespace sdk{
                 return false;
         }
 
-        MV_CC_CreateHandle(&camera_handle_, device_list.pDeviceInfo[cameraIndex]);
+        nRet = MV_CC_CreateHandle(&camera_handle_, device_list.pDeviceInfo[cameraIndex]);
         // memset(&device_list, 0, sizeof(MV_CC_DEVICE_INFO_LIST));
         // nRet = MV_CC_EnumDevicesEx2(MV_GIGE_DEVICE|MV_USB_DEVICE, &device_list, sn, SortMethod_SerialNumber);
         
         if(nRet != MV_OK) {
-            std::cout<<"hik EnumDevices USB failed"<<std::endl;
-            return false;
-        }
-
-        // nRet = MV_CC_CreateHandle(&camera_handle_, device_list.pDeviceInfo[0]);
-        if(nRet != MV_OK) {
             std::cout<<"Create handle failed"<<std::endl;
             return false;
         }
+        handle_created_ = true;
 
 
         //打开相机
@@ -75,9 +94,10 @@ namespace sdk{
             printf("Open Device fail! nRet [0x%x]\n", nRet);
             return false;
         }
+        device_open_ = true;
         update_timer();
 
-        if(!capture_start(expoosureTime, gainFactor, dGammaParam) ){
+        if(!capture_start(autoWhiteBalance, expoosureTime, gainFactor, dGammaParam) ){
             std::cout<<"capture_start error"<<std::endl;
                 return false;
         }
@@ -89,46 +109,50 @@ namespace sdk{
         // }
         
 
-        MVCC_INTVALUE_EX width_max, height_max;
-        MV_CC_GetIntValueEx(camera_handle_, "WidthMax", &width_max);
-        MV_CC_GetIntValueEx(camera_handle_, "Height", &height_max);
-        this->sensorWidth = width_max.nCurValue;
-        this->sensorHeight = height_max.nCurValue;
+        MVCC_INTVALUE_EX width{}, height{};
+        MV_CC_GetIntValueEx(camera_handle_, "Width", &width);
+        MV_CC_GetIntValueEx(camera_handle_, "Height", &height);
+        this->sensorWidth = width.nCurValue;
+        this->sensorHeight = height.nCurValue;
         // cap_init = true;
         return true;
     }
 
     bool HikCamera::capture_stop()
     {
-        // capture_quit_ = true;
-        // if (capture_thread_.joinable()) capture_thread_.join();
-
-        // unsigned int ret;
-
-        nRet = MV_CC_StopGrabbing(camera_handle_);
-        if (nRet != MV_OK) {
-            printf("MV_CC_StopGrabbing fail! nRet = [0x%x]\n", nRet);
-            return false;
+        bool success = true;
+        if (grabbing_) {
+            nRet = MV_CC_StopGrabbing(camera_handle_);
+            if (nRet != MV_OK) {
+                printf("MV_CC_StopGrabbing fail! nRet = [0x%x]\n", nRet);
+                success = false;
+            }
+            grabbing_ = false;
         }
 
-        nRet = MV_CC_CloseDevice(camera_handle_);
-        if (nRet != MV_OK) {
-            printf("MV_CC_CloseDevice fail! nRet = [0x%x]\n", nRet);
-            return false;
+        if (device_open_) {
+            nRet = MV_CC_CloseDevice(camera_handle_);
+            if (nRet != MV_OK) {
+                printf("MV_CC_CloseDevice fail! nRet = [0x%x]\n", nRet);
+                success = false;
+            }
+            device_open_ = false;
         }
 
-        nRet = MV_CC_DestroyHandle(camera_handle_);
-        if (nRet != MV_OK) 
-        {
-            printf("MV_CC_DestroyHandle fail! nRet = [0x%x]\n", nRet);
-            return false;
+        if (handle_created_) {
+            nRet = MV_CC_DestroyHandle(camera_handle_);
+            if (nRet != MV_OK) {
+                printf("MV_CC_DestroyHandle fail! nRet = [0x%x]\n", nRet);
+                success = false;
+            }
+            handle_created_ = false;
+            camera_handle_ = nullptr;
         }
-        return true;
-            
-    
+        return success;
     }
 
-    bool HikCamera::capture_start(double exposure_us_,double gain, double gamma)
+    bool HikCamera::capture_start(
+        bool auto_white_balance, double exposure_us_, double gain, double gamma)
     {
 
         // unsigned int ret;
@@ -154,7 +178,9 @@ namespace sdk{
             选择“连续”时，相机根据当前场景，自动进行白平衡调整。可通过白平衡分量选项和
             白平衡分量查看红、黄、蓝各分量数值。
         */
-        nRet = MV_CC_SetEnumValue(camera_handle_, "BalanceWhiteAuto", MV_BALANCEWHITE_AUTO_CONTINUOUS);//自动白平衡
+        nRet = MV_CC_SetEnumValue(
+            camera_handle_, "BalanceWhiteAuto",
+            auto_white_balance ? MV_BALANCEWHITE_AUTO_CONTINUOUS : MV_BALANCEWHITE_AUTO_OFF);
         if (nRet != MV_OK) {
             printf("BalanceWhiteAuto fail! nRet = [0x%x]\n", nRet);
             // return false;
@@ -216,48 +242,55 @@ namespace sdk{
             printf("MV_CC_StartGrabbing fail! nRet = [0x%x]\n", nRet);
             return false;
         }
+        grabbing_ = true;
         return true;
     }
 
-    cv::Mat HikCamera::getFrame(bool flip , bool mirror ) {
+    bool HikCamera::getFrameResult(CameraFrame& frame, bool flip, bool mirror) {
         unsigned int nMsec = 100;
 
         nRet = MV_CC_GetImageBuffer(camera_handle_, &raw, nMsec);
         if (nRet != MV_OK) {
-            std::cout << "MV_CC_GetImageBuffer failed: " << nRet << std::endl;
             error_num++;
-            return {};
+            frame.clear();
+            return false;
         }
-        // if()
 
-        cv::Mat img;
-        if (raw.stFrameInfo.enPixelType == PixelType_Gvsp_BayerGR8 ||
-            raw.stFrameInfo.enPixelType == PixelType_Gvsp_BayerRG8 ||
-            raw.stFrameInfo.enPixelType == PixelType_Gvsp_BayerGB8 ||
-            raw.stFrameInfo.enPixelType == PixelType_Gvsp_BayerBG8) {
-            // 使用OpenCV进行Bayer转换
-            cv::Mat raw_img(cv::Size(raw.stFrameInfo.nWidth, raw.stFrameInfo.nHeight), CV_8UC1, raw.pBufAddr);
+        const uint32_t width = raw.stFrameInfo.nExtendWidth != 0
+            ? raw.stFrameInfo.nExtendWidth : raw.stFrameInfo.nWidth;
+        const uint32_t height = raw.stFrameInfo.nExtendHeight != 0
+            ? raw.stFrameInfo.nExtendHeight : raw.stFrameInfo.nHeight;
+        const size_t output_size = static_cast<size_t>(width) * height * 3;
+        frame.width = width;
+        frame.height = height;
+        frame.step = width * 3;
+        frame.sequence = raw.stFrameInfo.nFrameNum;
+        frame.encoding = "bgr8";
 
-            //基于哈希表的查找、插入、删除操作的平均时间复杂度为 O(1)
-            const static std::unordered_map<MvGvspPixelType, cv::ColorConversionCodes> type_map = {
-                {PixelType_Gvsp_BayerGR8, cv::COLOR_BayerGR2RGB},
-                {PixelType_Gvsp_BayerRG8, cv::COLOR_BayerRG2RGB},
-                {PixelType_Gvsp_BayerGB8, cv::COLOR_BayerGB2RGB},
-                {PixelType_Gvsp_BayerBG8, cv::COLOR_BayerBG2RGB}};
-                // std::cout<<"if "<<std::endl;
-            cv::cvtColor(raw_img, img, type_map.at(raw.stFrameInfo.enPixelType));
-            // cv::cvtColor(img, img, cv::COLOR_RGB2BGR);
+        std::vector<uint8_t> transformed_source;
+        auto& conversion_buffer = flip || mirror ? transformed_source : frame.data;
+        conversion_buffer.resize(output_size);
+
+        bool converted_ok = true;
+        int conversion_result = MV_OK;
+        if (raw.stFrameInfo.enPixelType == PixelType_Gvsp_BGR8_Packed) {
+            if (raw.stFrameInfo.nFrameLen < output_size) {
+                converted_ok = false;
+            } else {
+                std::memcpy(conversion_buffer.data(), raw.pBufAddr, output_size);
+            }
         } else {
-            // std::cout<<"else "<<std::endl;
-            img = cv::Mat(cv::Size(raw.stFrameInfo.nWidth, raw.stFrameInfo.nHeight), CV_8UC3, raw.pBufAddr);
-        }
-
-        // 翻转和镜像
-        if (flip) {
-            cv::flip(img, img, 0); // 垂直翻转
-        }
-        if (mirror) {
-            cv::flip(img, img, 1); // 水平镜像
+            MV_CC_PIXEL_CONVERT_PARAM_EX parameters{};
+            parameters.nWidth = width;
+            parameters.nHeight = height;
+            parameters.enSrcPixelType = raw.stFrameInfo.enPixelType;
+            parameters.pSrcData = raw.pBufAddr;
+            parameters.nSrcDataLen = raw.stFrameInfo.nFrameLen;
+            parameters.enDstPixelType = PixelType_Gvsp_BGR8_Packed;
+            parameters.pDstBuffer = conversion_buffer.data();
+            parameters.nDstBufferSize = static_cast<unsigned int>(conversion_buffer.size());
+            conversion_result = MV_CC_ConvertPixelTypeEx(camera_handle_, &parameters);
+            converted_ok = conversion_result == MV_OK && parameters.nDstLen >= output_size;
         }
 
         nRet = MV_CC_FreeImageBuffer(camera_handle_, &raw);
@@ -265,8 +298,28 @@ namespace sdk{
             std::cout << "MV_CC_FreeImageBuffer failed: " << nRet << std::endl;
         }
 
+        if (!converted_ok) {
+            std::cout << "hik pixel conversion failed: " << conversion_result << std::endl;
+            frame.clear();
+            return false;
+        }
+
+        if (flip || mirror) {
+            CopyTransformedBgr(
+                transformed_source.data(), width, height, flip, mirror, frame.data);
+        }
+
         update_timer();
         cap_init = true;
-        return img;
+        return true;
+    }
+
+    cv::Mat HikCamera::getFrame(bool flip, bool mirror) {
+        CameraFrame frame;
+        if (!getFrameResult(frame, flip, mirror)) {
+            return {};
         }
+        return cv::Mat(
+            cv::Size(frame.width, frame.height), CV_8UC3, frame.data.data(), frame.step).clone();
+    }
 }

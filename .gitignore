@@ -1,3 +1,6 @@
 # /.vscode
 # rbOP_Vision_run.sh
 /build
+/install
+/log
+ros2/launch/__pycache__
